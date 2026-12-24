@@ -276,6 +276,9 @@ def evaluate_interval(predictor: KronosPredictor, frame: pd.DataFrame, interval:
         "forecast_horizon_bars": pred_len,
         "origins_evaluated": int(result["origin_timestamp"].nunique()),
         "forecast_observations": int(len(result)),
+        "last_observed_candle_timestamp": frame.index[-1].isoformat(),
+        "archive_data_age_hours_at_run": float(data_age_hours),
+        "latest_forecast_status": forecast_status,
         "kronos": metric_row(actual, result["kronos_close"].to_numpy(),
                              result["persistence_close"].to_numpy(), origin),
         "persistence_baseline": {
@@ -293,8 +296,17 @@ def evaluate_interval(predictor: KronosPredictor, frame: pd.DataFrame, interval:
     delta = pd.Timedelta(hours=1 if interval == "1h" else 4)
     future_times = pd.date_range(last_history.index[-1] + delta, periods=pred_len, freq=delta)
     latest_forecast = forecast_one(predictor, last_history, future_times, pred_len)
+    data_age_hours = max(
+        0.0,
+        (pd.Timestamp.now(tz="UTC") - (last_history.index[-1] + delta)).total_seconds() / 3600.0,
+    )
+    stale_after_hours = max(2.0, 2.0 * delta.total_seconds() / 3600.0)
+    forecast_status = "HISTORICAL_ARCHIVE_ONLY" if data_age_hours > stale_after_hours else "RECENT_DATA"
     latest = pd.DataFrame({
         "timestamp": future_times,
+        "forecast_origin": last_history.index[-1].isoformat(),
+        "data_age_hours_at_run": data_age_hours,
+        "forecast_status": forecast_status,
         "predicted_open": latest_forecast["open"].to_numpy(),
         "predicted_high": latest_forecast["high"].to_numpy(),
         "predicted_low": latest_forecast["low"].to_numpy(),
@@ -302,14 +314,17 @@ def evaluate_interval(predictor: KronosPredictor, frame: pd.DataFrame, interval:
         "predicted_volume": latest_forecast["volume"].to_numpy(),
     })
     latest.to_csv(output_dir / f"latest_forecast_{interval}.csv", index=False)
+    if forecast_status == "HISTORICAL_ARCHIVE_ONLY":
+        print(f"[{interval}] latest archive candle is {data_age_hours:.1f} hours old; this forecast is historical, not live.")
 
     fig, ax = plt.subplots(figsize=(12, 6))
     recent = last_history.tail(100)
     ax.plot(recent.index, recent["close"], label="Observed close")
     ax.plot(latest["timestamp"], latest["predicted_close"], marker="o",
-            linestyle="--", label="Kronos forecast")
-    ax.axvline(last_history.index[-1], linestyle=":", label="Forecast origin")
-    ax.set_title(f"Kronos zero-shot forecast — {SYMBOL} ({interval})")
+            linestyle="--", label="Kronos forecast from archive cutoff")
+    ax.axvline(last_history.index[-1], linestyle=":", label="Archive forecast origin")
+    suffix = " — STALE ARCHIVE" if forecast_status == "HISTORICAL_ARCHIVE_ONLY" else ""
+    ax.set_title(f"Kronos zero-shot forecast — {SYMBOL} ({interval}){suffix}")
     ax.set_ylabel("USDT")
     ax.grid(True, alpha=0.25)
     ax.legend()
@@ -378,7 +393,8 @@ def main() -> None:
         "limitations": [
             "Forecast accuracy is not equivalent to trading profitability.",
             "No orders are placed; no strategy, fees, funding, spread, slippage, or market impact are simulated.",
-            "The latest forecast has no realized outcome yet; only walk-forward rows are scored.",
+            "The latest forecast is forward only from the last available archive candle; it may already be stale at run time.",
+            "Binance Vision historical archives are delayed relative to live exchange feeds.",
             "Results cover one instrument and a recent sample, not an untouched long-term holdout.",
         ],
     }
