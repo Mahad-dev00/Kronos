@@ -88,6 +88,39 @@ def fetch_bybit_klines(interval: str, limit: int = 800, symbol: str = SYMBOL) ->
     return frame
 
 
+def fetch_binance_klines(interval: str, limit: int = 800, symbol: str = SYMBOL) -> pd.DataFrame:
+    """Fallback to Binance USD-M futures public candles when Bybit blocks the runner."""
+    query = urlencode({"symbol": symbol, "interval": interval, "limit": limit})
+    failures = []
+    for host in ["https://fapi.binance.com", "https://fapi1.binance.com"]:
+        request = Request(host + "/fapi/v1/klines?" + query,
+                          headers={"User-Agent": "Kronos-WalkForward-Demo/1.0"})
+        try:
+            with urlopen(request, timeout=30) as response:
+                rows = json.loads(response.read().decode("utf-8"))
+            if not isinstance(rows, list) or not rows:
+                failures.append(f"{host}: empty or invalid response")
+                continue
+            frame = pd.DataFrame(rows, columns=[
+                "start_ms", "open", "high", "low", "close", "volume", "close_ms",
+                "amount", "trade_count", "taker_buy_volume", "taker_buy_amount", "ignore",
+            ])
+            frame["timestamp"] = pd.to_datetime(pd.to_numeric(frame["start_ms"]), unit="ms", utc=True)
+            for column in ["open", "high", "low", "close", "volume", "amount"]:
+                frame[column] = pd.to_numeric(frame[column], errors="coerce")
+            frame = frame.sort_values("timestamp").drop_duplicates("timestamp").set_index("timestamp")
+            frame = frame[FEATURES].dropna()
+            delta = pd.Timedelta(hours=1 if interval == "1h" else 4)
+            now = pd.Timestamp.now(tz="UTC")
+            frame = frame.loc[(frame.index + delta) <= now]
+            if len(frame) >= LOOKBACK + PRED_LEN + 10:
+                return frame
+            failures.append(f"{host}: only {len(frame)} closed candles")
+        except (HTTPError, URLError, TimeoutError, ValueError) as exc:
+            failures.append(f"{host}: {exc}")
+    raise RuntimeError("No Binance USD-M public endpoint returned candles. " + " | ".join(failures))
+
+
 def forecast_one(predictor: KronosPredictor, history: pd.DataFrame, future_times: pd.DatetimeIndex,
                  pred_len: int, sample_count: int = 1) -> pd.DataFrame:
     history = history.tail(LOOKBACK)
@@ -241,9 +274,16 @@ def main() -> None:
     predictor = KronosPredictor(model, tokenizer, device="cpu", max_context=512)
 
     reports = []
+    market_sources = {}
     for interval in args.intervals:
         print(f"Downloading {SYMBOL} {interval} closed candles from Bybit...")
-        frame = fetch_bybit_klines(interval, args.limit)
+        try:
+            frame = fetch_bybit_klines(interval, args.limit)
+            market_sources[interval] = "Bybit public V5 linear market kline API"
+        except RuntimeError as bybit_error:
+            print(f"Bybit endpoints unavailable ({bybit_error}); trying Binance USD-M futures public data.")
+            frame = fetch_binance_klines(interval, args.limit)
+            market_sources[interval] = "Binance USD-M futures public klines API"
         frame.to_csv(output_dir / f"market_data_{interval}.csv")
         reports.append(evaluate_interval(
             predictor, frame, interval, args.origins, args.pred_len, output_dir
@@ -252,7 +292,7 @@ def main() -> None:
     summary = {
         "experiment": "Kronos-small zero-shot walk-forward forecast evaluation",
         "symbol": SYMBOL,
-        "market_data_source": "Bybit public V5 linear market kline API",
+        "market_data_sources_by_interval": market_sources,
         "model": "NeoQuasar/Kronos-small",
         "tokenizer": "NeoQuasar/Kronos-Tokenizer-base",
         "device": "cpu",
