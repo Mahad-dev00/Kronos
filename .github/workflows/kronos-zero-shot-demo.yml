@@ -37,8 +37,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      DEMO_INTERVALS: ${{ inputs.intervals }}
-      DEMO_ORIGINS: ${{ inputs.origins }}
+      DEMO_INTERVALS: ${{ inputs.intervals || '1h 4h' }}
+      DEMO_ORIGINS: ${{ inputs.origins || '20' }}
       HF_HUB_DISABLE_TELEMETRY: "1"
       TOKENIZERS_PARALLELISM: "false"
     steps:
@@ -60,7 +60,7 @@ jobs:
         run: python -m pip install -r requirements.txt pytest
 
       - name: Run repository regression tests
-        run: python -m pytest -q
+        run: python -m pytest -q tests/
 
       - name: Run zero-shot walk-forward demonstration
         run: |
