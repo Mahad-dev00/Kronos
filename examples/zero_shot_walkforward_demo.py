@@ -8,7 +8,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import time
+import sys
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -20,6 +20,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import torch
+
+# Make imports work both as a script under examples/ and as a pytest module.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from model import Kronos, KronosPredictor, KronosTokenizer
 
