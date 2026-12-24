@@ -315,11 +315,9 @@ The demonstration does not fine-tune the model, require exchange credentials, pl
 
 ### Run it
 
-1. Open the repository's **Actions** tab.
-2. Select **Kronos zero-shot market demo**.
-3. Choose `1h 4h` (recommended first run) and 20 forecast origins.
-4. Select **Run workflow** on the `audit/fixes-data-ddp` branch.
-5. When complete, open the workflow run and download the artifact named `kronos-xautusdt-walkforward-...`.
+The workflow is configured to run automatically when the demo, tests, or workflow file are updated on `audit/fixes-data-ddp`. This keeps the original `master` branch untouched. After a run appears, open the repository's **Actions** tab, select **Kronos zero-shot market demo**, and download the artifact named `kronos-xautusdt-walkforward-...` from the completed run.
+
+A manual `Run workflow` button requires the workflow file to exist on the repository's default branch. We have deliberately not copied this workflow to `master` just to expose that button.
 
 The same experiment can be run locally after installing dependencies:
 
