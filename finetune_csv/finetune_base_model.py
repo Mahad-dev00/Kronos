@@ -106,7 +106,7 @@ class CustomKlineDataset(Dataset):
     
     def __getitem__(self, idx):
         max_start = len(self.data) - self.window
-        if max_start <= 0:
+        if max_start < 0:
             raise ValueError("Data length insufficient to create samples")
         
         if self.data_type == 'train':
