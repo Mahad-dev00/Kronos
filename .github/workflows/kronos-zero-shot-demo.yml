@@ -1,6 +1,13 @@
 name: Kronos zero-shot market demo
 
 on:
+  push:
+    branches:
+      - audit/fixes-data-ddp
+    paths:
+      - "examples/zero_shot_walkforward_demo.py"
+      - "tests/**"
+      - ".github/workflows/kronos-zero-shot-demo.yml"
   workflow_dispatch:
     inputs:
       intervals:
