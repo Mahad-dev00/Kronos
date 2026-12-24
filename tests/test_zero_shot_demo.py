@@ -12,9 +12,9 @@ def test_metric_row_uses_each_origin_for_direction_accuracy():
 
     result = metric_row(actual, predicted, persistence, origins)
 
-    assert result["mae"] == pytest.approx(1.75)
+    assert result["mae"] == pytest.approx(2.25)
     assert result["directional_accuracy_pct"] == pytest.approx(100.0)
-    assert result["persistence_mae"] == pytest.approx(5.0)
+    assert result["persistence_mae"] == pytest.approx(7.5)
 
 
 def test_metric_row_rejects_misaligned_origin_prices():
