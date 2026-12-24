@@ -217,7 +217,7 @@ def train_tokenizer(model, device, config, save_dir, logger):
             optimizer.zero_grad()
             
             if (batch_idx_global + 1) % config.log_interval == 0:
-                avg_loss = current_batch_total_loss / accumulation_steps
+                avg_loss = current_batch_total_loss / len(chunks)
                 lr = optimizer.param_groups[0]["lr"]
                 log_msg = (f"[Epoch {epoch+1}/{config.tokenizer_epochs}, Step {batch_idx+1}/{len(train_loader)}] "
                           f"LR: {lr:.6f}, Loss: {avg_loss:.4f}")
