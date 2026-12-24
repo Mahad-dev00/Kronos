@@ -69,10 +69,13 @@ class QlibDataset(Dataset):
                 for i in range(num_samples):
                     self.indices.append((symbol, i))
 
-        # The effective dataset size is the minimum of the configured iterations
-        # and the total number of available samples.
+        # Select a reproducible subset without replacement once at initialization.
+        # DataLoader/DistributedSampler supplies the per-epoch ordering; __getitem__
+        # must honor its index rather than drawing a second random sample.
         self.n_samples = min(self.n_samples, len(self.indices))
-        print(f"[{data_type.upper()}] Found {len(self.indices)} possible samples. Using {self.n_samples} per epoch.")
+        sampler_rng = random.Random(self.config.seed + (0 if data_type == 'train' else 1))
+        self.sampled_indices = sampler_rng.sample(self.indices, self.n_samples)
+        print(f"[{data_type.upper()}] Found {len(self.indices)} possible samples. Using {self.n_samples} unique samples per epoch.")
 
     def set_epoch_seed(self, epoch: int):
         """
@@ -82,8 +85,9 @@ class QlibDataset(Dataset):
         Args:
             epoch (int): The current epoch number.
         """
-        epoch_seed = self.config.seed + epoch
-        self.py_rng.seed(epoch_seed)
+        # Kept for compatibility with existing training loops. Epoch order
+        # is controlled by the DataLoader sampler, not by __getitem__ randomness.
+        self.current_epoch = epoch
 
     def __len__(self) -> int:
         """Returns the number of samples per epoch."""
@@ -91,9 +95,9 @@ class QlibDataset(Dataset):
 
     def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor]:
         
-        # Select a random sample from the entire pool of indices.
-        random_idx = self.py_rng.randint(0, len(self.indices) - 1)
-        symbol, start_idx = self.indices[random_idx]
+        if idx < 0 or idx >= self.n_samples:
+            raise IndexError(f"Sample index {idx} out of range for dataset of length {self.n_samples}")
+        symbol, start_idx = self.sampled_indices[idx]
 
         # Extract the sliding window from the dataframe.
         df = self.data[symbol]
