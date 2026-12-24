@@ -180,40 +180,30 @@ def save_prediction_results(file_path, prediction_type, prediction_results, actu
             'analysis': {}
         }
         
-        # If actual data exists, perform comparison analysis
-        if actual_data and len(actual_data) > 0:
-            # Calculate continuity analysis
-            if len(prediction_results) > 0 and len(actual_data) > 0:
-                last_pred = prediction_results[0]  # First prediction point
-            first_actual = actual_data[0]      # First actual point
-                
+        # Compare the forecast endpoint with the first observed actual value.
+        # Skip the analysis when either side is empty.
+        if prediction_results and actual_data:
+            last_pred = prediction_results[-1]
+            first_actual = actual_data[0]
+            price_fields = ('open', 'high', 'low', 'close')
+            gaps = {
+                f'{field}_gap': abs(last_pred[field] - first_actual[field])
+                for field in price_fields
+            }
+            gap_percentages = {
+                f'{field}_gap_pct': (
+                    abs(last_pred[field] - first_actual[field]) / abs(first_actual[field]) * 100
+                    if first_actual[field] != 0 else None
+                )
+                for field in price_fields
+            }
             save_data['analysis']['continuity'] = {
-                    'last_prediction': {
-                        'open': last_pred['open'],
-                        'high': last_pred['high'],
-                        'low': last_pred['low'],
-                        'close': last_pred['close']
-                    },
-                    'first_actual': {
-                        'open': first_actual['open'],
-                        'high': first_actual['high'],
-                        'low': first_actual['low'],
-                        'close': first_actual['close']
-                    },
-                    'gaps': {
-                        'open_gap': abs(last_pred['open'] - first_actual['open']),
-                        'high_gap': abs(last_pred['high'] - first_actual['high']),
-                        'low_gap': abs(last_pred['low'] - first_actual['low']),
-                        'close_gap': abs(last_pred['close'] - first_actual['close'])
-                    },
-                    'gap_percentages': {
-                        'open_gap_pct': (abs(last_pred['open'] - first_actual['open']) / first_actual['open']) * 100,
-                        'high_gap_pct': (abs(last_pred['high'] - first_actual['high']) / first_actual['high']) * 100,
-                        'low_gap_pct': (abs(last_pred['low'] - first_actual['low']) / first_actual['low']) * 100,
-                        'close_gap_pct': (abs(last_pred['close'] - first_actual['close']) / first_actual['close']) * 100
-                    }
-                }
-        
+                'last_prediction': {field: last_pred[field] for field in price_fields},
+                'first_actual': {field: first_actual[field] for field in price_fields},
+                'gaps': gaps,
+                'gap_percentages': gap_percentages
+            }
+
         # Save to file
         with open(filepath, 'w', encoding='utf-8') as f:
             json.dump(save_data, f, indent=2, ensure_ascii=False)
