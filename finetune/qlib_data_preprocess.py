@@ -94,7 +94,26 @@ class QlibDataPreprocessor:
             symbol = symbol_list[i]
             symbol_df = self.data[symbol]
 
-            # Define time ranges from config.
+            # Define and validate chronological, non-overlapping target periods.
+            ranges = [
+                ("train", self.config.train_time_range),
+                ("validation", self.config.val_time_range),
+                ("test", self.config.test_time_range),
+            ]
+            parsed_ranges = [
+                (name, pd.Timestamp(bounds[0]), pd.Timestamp(bounds[1]))
+                for name, bounds in ranges
+            ]
+            for name, start, end in parsed_ranges:
+                if start > end:
+                    raise ValueError(f"Invalid {name} date range: start {start} is after end {end}")
+            for (left_name, _, left_end), (right_name, right_start, _) in zip(parsed_ranges, parsed_ranges[1:]):
+                if left_end >= right_start:
+                    raise ValueError(
+                        f"{left_name} and {right_name} target date ranges overlap: "
+                        f"{left_end} >= {right_start}"
+                    )
+
             train_start, train_end = self.config.train_time_range
             val_start, val_end = self.config.val_time_range
             test_start, test_end = self.config.test_time_range
