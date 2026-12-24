@@ -99,6 +99,11 @@ def metric_row(actual: np.ndarray, predicted: np.ndarray, baseline: np.ndarray,
     actual = np.asarray(actual, dtype=np.float64)
     predicted = np.asarray(predicted, dtype=np.float64)
     baseline = np.asarray(baseline, dtype=np.float64)
+    origin_close = np.asarray(origin_close, dtype=np.float64)
+    if origin_close.ndim == 0:
+        origin_close = np.full(actual.shape, float(origin_close))
+    if origin_close.shape != actual.shape:
+        raise ValueError("origin_close must have one value per actual observation")
     return {
         "mae": float(np.mean(np.abs(predicted - actual))),
         "rmse": float(np.sqrt(np.mean(np.square(predicted - actual)))),
