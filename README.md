@@ -309,7 +309,7 @@ The script will output a detailed performance analysis in your console and gener
 
 ## 🧪 Reproducible Zero-Shot Market Demo
 
-A manual GitHub Actions workflow runs the public **Kronos-small** checkpoint on closed **Bybit XAUTUSDT USDT-perpetual** candles. It evaluates 1-hour and 4-hour bars using chronological walk-forward forecasts, with persistence and EMA-20 reference baselines.
+A GitHub Actions workflow runs the public **Kronos-small** checkpoint on closed **XAUTUSDT USD-M perpetual** candles. It first tries Bybit's public V5 API, then Binance USD-M public market data, and finally Binance Vision historical archives when exchange REST access is blocked from the hosted runner. It evaluates 1-hour and 4-hour bars using chronological walk-forward forecasts, with persistence and EMA-20 reference baselines.
 
 The demonstration does not fine-tune the model, require exchange credentials, place orders, or use a local GPU. It runs on a GitHub-hosted CPU runner and uploads the raw candles, forecast/evaluation CSV files, JSON metrics, and forecast charts as a workflow artifact.
 
@@ -325,7 +325,7 @@ The same experiment can be run locally after installing dependencies:
 python examples/zero_shot_walkforward_demo.py --intervals 1h 4h --origins 20
 ```
 
-The script uses a 256-candle lookback and forecasts six bars ahead. It scores historical forecasts against candles that occurred after each forecast origin. The latest forecast is saved separately because its future outcome is not yet known.
+The script uses a 256-candle lookback and forecasts six bars ahead. It scores historical forecasts against candles that occurred after each forecast origin. The latest archive-cutoff forecast is saved separately and explicitly marked stale when its source candles are too old; Binance Vision daily archives are not a live feed.
 
 **Interpretation:** MAE, RMSE, MAPE, and directional accuracy measure forecast quality, not trading profitability. The EMA-20 and persistence values are simple reference baselines, not optimized strategies. This experiment does not simulate fees, funding, spread, slippage, liquidity, or portfolio sizing and must not be treated as a live trading system.
 
