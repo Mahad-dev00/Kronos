@@ -131,8 +131,10 @@ def load_data_file(file_path):
         if 'amount' in df.columns:
             df['amount'] = pd.to_numeric(df['amount'], errors='coerce')
         
-        # Remove rows containing NaN values
-        df = df.dropna()
+        # Remove rows containing NaN values and ensure chronological ordering.
+        df = df.dropna().sort_values('timestamps').reset_index(drop=True)
+        if df.empty:
+            return None, "No valid data rows remain after cleaning"
         
         return df, None
         
@@ -481,11 +483,24 @@ def predict():
                     
                     prediction_type = f"Kronos model prediction (within selected window: first {lookback} data points for prediction, last {pred_len} data points for comparison, time span: {time_span})"
                 else:
-                    # Use latest data
-                    x_df = df.iloc[:lookback][required_cols]
-                    x_timestamp = df.iloc[:lookback]['timestamps']
-                    y_timestamp = df.iloc[lookback:lookback+pred_len]['timestamps']
-                    prediction_type = "Kronos model prediction (latest data)"
+                    # Forecast from the most recent observations. There are no
+                    # known future actuals for this mode, so construct future timestamps.
+                    x_df = df.iloc[-lookback:][required_cols]
+                    x_timestamp = df.iloc[-lookback:]['timestamps']
+                    time_diffs = df['timestamps'].diff().dropna()
+                    positive_diffs = time_diffs[time_diffs > pd.Timedelta(0)]
+                    if positive_diffs.empty:
+                        return jsonify({'error': 'At least two increasing timestamps are required to infer the forecast frequency'}), 400
+                    time_step = positive_diffs.median()
+                    y_timestamp = pd.Series(
+                        pd.date_range(
+                            start=df['timestamps'].iloc[-1] + time_step,
+                            periods=pred_len,
+                            freq=time_step
+                        ),
+                        name='timestamps'
+                    )
+                    prediction_type = "Kronos forecast from latest data"
                 
                 # Ensure timestamps are Series format, not DatetimeIndex, to avoid .dt attribute error in Kronos model
                 if isinstance(x_timestamp, pd.DatetimeIndex):
@@ -536,21 +551,9 @@ def predict():
                         'volume': float(row['volume']) if 'volume' in row else 0,
                         'amount': float(row['amount']) if 'amount' in row else 0
                     })
-        else:  # Latest data
-            # Prediction uses first 400 data points
-            # Actual data should be 120 data points after first 400 data points
-            if len(df) >= lookback + pred_len:
-                actual_df = df.iloc[lookback:lookback+pred_len]
-                for i, (_, row) in enumerate(actual_df.iterrows()):
-                    actual_data.append({
-                        'timestamp': row['timestamps'].isoformat(),
-                        'open': float(row['open']),
-                        'high': float(row['high']),
-                        'low': float(row['low']),
-                        'close': float(row['close']),
-                        'volume': float(row['volume']) if 'volume' in row else 0,
-                        'amount': float(row['amount']) if 'amount' in row else 0
-                    })
+        else:  # Latest-data forecasting has no observed future values yet.
+            actual_df = None
+            actual_data = []
         
         # Create chart - pass historical data start position
         if start_date:
