@@ -160,11 +160,13 @@ class QlibBacktest:
         # Compound periodic returns; summing them misstates multi-period growth.
         net_returns = (report["return"] - report["cost"]).fillna(0.0)
         benchmark_returns = report["bench"].fillna(0.0)
-        excess_returns = (report["return"] - report["bench"] - report["cost"]).fillna(0.0)
         report_df = pd.DataFrame({
             "cum_bench": compound_returns(benchmark_returns.to_numpy()),
             "cum_return_w_cost": compound_returns(net_returns.to_numpy()),
-            "cum_ex_return_w_cost": compound_returns(excess_returns.to_numpy()),
+            "cum_ex_return_w_cost": (
+                compound_returns(net_returns.to_numpy())
+                - compound_returns(benchmark_returns.to_numpy())
+            ),
         }, index=report.index)
         return report_df
 
