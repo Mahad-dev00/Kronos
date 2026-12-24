@@ -22,7 +22,12 @@ except ImportError:
     print("Warning: Kronos model cannot be imported, will use simulated data for demonstration")
 
 app = Flask(__name__)
-CORS(app)
+# The development UI is intended to be accessed locally. Do not expose
+# cross-origin API access to arbitrary websites.
+CORS(app, origins=["http://127.0.0.1:7070", "http://localhost:7070"])
+
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA_DIR = os.path.realpath(os.path.join(PROJECT_ROOT, 'data'))
 
 # Global variables to store models
 tokenizer = None
@@ -76,8 +81,20 @@ def load_data_files():
     return data_files
 
 def load_data_file(file_path):
-    """Load data file"""
+    """Load a CSV/Feather file from the project's data directory only."""
     try:
+        if not isinstance(file_path, str) or not file_path.strip():
+            return None, "File path cannot be empty"
+
+        resolved_path = os.path.realpath(file_path)
+        try:
+            inside_data_dir = os.path.commonpath([DATA_DIR, resolved_path]) == DATA_DIR
+        except ValueError:
+            inside_data_dir = False
+        if not inside_data_dir or not os.path.isfile(resolved_path):
+            return None, "File must be an existing file inside the project's data directory"
+
+        file_path = resolved_path
         if file_path.endswith('.csv'):
             df = pd.read_csv(file_path)
         elif file_path.endswith('.feather'):
@@ -705,4 +722,6 @@ if __name__ == '__main__':
     else:
         print("Tip: Will use simulated data for demonstration")
     
-    app.run(debug=True, host='0.0.0.0', port=7070)
+    # Bind to loopback and disable the interactive debugger by default.
+    # Use an authenticated production WSGI deployment for remote access.
+    app.run(debug=False, host='127.0.0.1', port=7070)
