@@ -26,7 +26,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from model import Kronos, KronosPredictor, KronosTokenizer
 
-API_URL = "https://api.bybit.com/v5/market/kline"
+API_URLS = [
+    "https://api.bybit.eu/v5/market/kline",
+    "https://api.bybit.com/v5/market/kline",
+]
 SYMBOL = "XAUTUSDT"
 INTERVALS = {"1h": "60", "4h": "240"}
 LOOKBACK = 256
@@ -43,15 +46,21 @@ def fetch_bybit_klines(interval: str, limit: int = 800, symbol: str = SYMBOL) ->
     query = urlencode({
         "category": "linear", "symbol": symbol, "interval": INTERVALS[interval], "limit": limit,
     })
-    request = Request(API_URL + "?" + query, headers={"User-Agent": "Kronos-WalkForward-Demo/1.0"})
-    try:
-        with urlopen(request, timeout=30) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-    except (HTTPError, URLError, TimeoutError) as exc:
-        raise RuntimeError(f"Bybit market-data request failed: {exc}") from exc
-
-    if payload.get("retCode") != 0:
-        raise RuntimeError(f"Bybit API error {payload.get('retCode')}: {payload.get('retMsg')}")
+    payload = None
+    failures = []
+    for api_url in API_URLS:
+        request = Request(api_url + "?" + query, headers={"User-Agent": "Kronos-WalkForward-Demo/1.0"})
+        try:
+            with urlopen(request, timeout=30) as response:
+                candidate = json.loads(response.read().decode("utf-8"))
+            if candidate.get("retCode") == 0 and candidate.get("result", {}).get("list"):
+                payload = candidate
+                break
+            failures.append(f"{api_url}: retCode={candidate.get('retCode')} {candidate.get('retMsg')}")
+        except (HTTPError, URLError, TimeoutError) as exc:
+            failures.append(f"{api_url}: {exc}")
+    if payload is None:
+        raise RuntimeError("No Bybit public endpoint returned candles. " + " | ".join(failures))
     rows = payload.get("result", {}).get("list", [])
     if not rows:
         raise RuntimeError(f"Bybit returned no candles for {symbol} interval={interval}")
