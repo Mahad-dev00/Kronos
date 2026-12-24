@@ -30,11 +30,11 @@ class Config:
         # =================================================================
         # Dataset Splitting & Paths
         # =================================================================
-        # Note: The validation/test set starts earlier than the training/validation set ends
-        # to account for the `lookback_window`.
+        # Split target periods are strictly chronological and non-overlapping.
+        # Each split is evaluated only on observations inside its own period.
         self.train_time_range = ["2011-01-01", "2022-12-31"]
-        self.val_time_range = ["2022-09-01", "2024-06-30"]
-        self.test_time_range = ["2024-04-01", "2025-06-05"]
+        self.val_time_range = ["2023-01-01", "2024-06-30"]
+        self.test_time_range = ["2024-07-01", "2025-06-05"]
         self.backtest_time_range = ["2024-07-01", "2025-06-05"]
 
         # TODO: Directory to save the processed, pickled datasets.
