@@ -9,6 +9,8 @@ import argparse
 import json
 import os
 import sys
+import io
+import zipfile
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -119,6 +121,74 @@ def fetch_binance_klines(interval: str, limit: int = 800, symbol: str = SYMBOL) 
         except (HTTPError, URLError, TimeoutError, ValueError) as exc:
             failures.append(f"{host}: {exc}")
     raise RuntimeError("No Binance USD-M public endpoint returned candles. " + " | ".join(failures))
+
+
+def fetch_binance_vision_klines(interval: str, symbol: str = SYMBOL) -> pd.DataFrame:
+    """Download public monthly/daily USD-M futures kline archives (no API key)."""
+    now = pd.Timestamp.now(tz="UTC")
+    current_month = now.to_period("M")
+    months = pd.period_range(end=current_month - 1, periods=6, freq="M")
+    urls = []
+    for month in months:
+        name = f"{symbol}-{interval}-{month.year}-{month.month:02d}.zip"
+        urls.append(f"https://data.binance.vision/data/futures/um/monthly/klines/{symbol}/{interval}/{name}")
+    for day in pd.date_range(current_month.start_time.tz_localize("UTC"), now.normalize() - pd.Timedelta(days=1), freq="D"):
+        name = f"{symbol}-{interval}-{day:%Y-%m-%d}.zip"
+        urls.append(f"https://data.binance.vision/data/futures/um/daily/klines/{symbol}/{interval}/{name}")
+
+    frames = []
+    failures = []
+    for url in urls:
+        try:
+            request = Request(url, headers={"User-Agent": "Kronos-WalkForward-Demo/1.0"})
+            with urlopen(request, timeout=30) as response:
+                archive_bytes = response.read()
+            with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
+                csv_names = [name for name in archive.namelist() if name.lower().endswith(".csv")]
+                if not csv_names:
+                    failures.append(f"{url}: archive has no CSV")
+                    continue
+                with archive.open(csv_names[0]) as csv_file:
+                    part = pd.read_csv(csv_file, header=None)
+            if part.empty:
+                continue
+            part = part.iloc[:, :12]
+            if part.shape[1] < 7:
+                failures.append(f"{url}: unexpected kline column count {part.shape[1]}")
+                continue
+            part = part.rename(columns={
+                0: "start_raw", 1: "open", 2: "high", 3: "low", 4: "close",
+                5: "volume", 7: "amount",
+            })
+            timestamps = pd.to_numeric(part["start_raw"], errors="coerce")
+            timestamps = timestamps.dropna()
+            if timestamps.empty:
+                continue
+            unit = "us" if timestamps.abs().max() > 1e14 else "ms"
+            part["timestamp"] = pd.to_datetime(pd.to_numeric(part["start_raw"], errors="coerce"),
+                                                unit=unit, utc=True, errors="coerce")
+            for column in ["open", "high", "low", "close", "volume", "amount"]:
+                part[column] = pd.to_numeric(part[column], errors="coerce")
+            frames.append(part[["timestamp"] + FEATURES].dropna())
+        except HTTPError as exc:
+            if exc.code != 404:
+                failures.append(f"{url}: HTTP {exc.code}")
+        except (URLError, TimeoutError, ValueError, zipfile.BadZipFile) as exc:
+            failures.append(f"{url}: {exc}")
+
+    if not frames:
+        raise RuntimeError("Binance Vision archives unavailable. " + " | ".join(failures[-5:]))
+    frame = pd.concat(frames, ignore_index=True)
+    frame = frame.dropna(subset=["timestamp"]).sort_values("timestamp")
+    frame = frame.drop_duplicates("timestamp").set_index("timestamp")[FEATURES].dropna()
+    delta = pd.Timedelta(hours=1 if interval == "1h" else 4)
+    frame = frame.loc[(frame.index + delta) <= now]
+    frame = frame.tail(1000)
+    if len(frame) < LOOKBACK + PRED_LEN + 10:
+        raise RuntimeError(f"Binance Vision supplied only {len(frame)} closed candles for {symbol} {interval}")
+    if not np.isfinite(frame.to_numpy(dtype=np.float64)).all() or (frame[["open", "high", "low", "close"]] <= 0).any().any():
+        raise RuntimeError("Binance Vision candles contain invalid price/volume values")
+    return frame
 
 
 def forecast_one(predictor: KronosPredictor, history: pd.DataFrame, future_times: pd.DatetimeIndex,
@@ -282,8 +352,13 @@ def main() -> None:
             market_sources[interval] = "Bybit public V5 linear market kline API"
         except RuntimeError as bybit_error:
             print(f"Bybit endpoints unavailable ({bybit_error}); trying Binance USD-M futures public data.")
-            frame = fetch_binance_klines(interval, args.limit)
-            market_sources[interval] = "Binance USD-M futures public klines API"
+            try:
+                frame = fetch_binance_klines(interval, args.limit)
+                market_sources[interval] = "Binance USD-M futures public klines API"
+            except RuntimeError as binance_api_error:
+                print(f"Binance REST endpoints unavailable ({binance_api_error}); trying public historical archives.")
+                frame = fetch_binance_vision_klines(interval)
+                market_sources[interval] = "Binance Vision public USD-M futures kline archives"
         frame.to_csv(output_dir / f"market_data_{interval}.csv")
         reports.append(evaluate_interval(
             predictor, frame, interval, args.origins, args.pred_len, output_dir
