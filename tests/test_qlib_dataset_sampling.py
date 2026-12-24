@@ -22,8 +22,8 @@ def _dataset():
     dataset.config = SimpleNamespace(lookback_window=2, clip=10.0)
     frame = pd.DataFrame(
         {
-            "open": [10.0, 12.0, 14.0, 16.0, 18.0],
-            "close": [20.0, 22.0, 24.0, 26.0, 28.0],
+            "open": [10.0, 12.0, 14.0, 16.0, 20.0],
+            "close": [20.0, 22.0, 24.0, 26.0, 38.0],
             "minute": [0, 1, 2, 3, 4],
             "hour": [1, 1, 1, 1, 1],
             "weekday": [0, 0, 0, 0, 0],
