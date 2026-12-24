@@ -193,20 +193,21 @@ def train_tokenizer(model, device, config, save_dir, logger):
             ori_batch_x = ori_batch_x.to(device, non_blocking=True)
             
             current_batch_total_loss = 0.0
-            for j in range(accumulation_steps):
-                start_idx = j * (ori_batch_x.shape[0] // accumulation_steps)
-                end_idx = (j + 1) * (ori_batch_x.shape[0] // accumulation_steps)
-                batch_x = ori_batch_x[start_idx:end_idx]
-                
-                zs, bsq_loss, _, _ = (model.module if use_ddp else model)(batch_x)
+            # Split into non-empty chunks and retain every example, even when
+            # batch_size is not divisible by accumulation_steps.
+            chunks = torch.tensor_split(
+                ori_batch_x, min(accumulation_steps, ori_batch_x.shape[0]), dim=0
+            )
+            for batch_x in chunks:
+                zs, bsq_loss, _, _ = model(batch_x)
                 z_pre, z = zs
-                
+
                 recon_loss_pre = F.mse_loss(z_pre, batch_x)
                 recon_loss_all = F.mse_loss(z, batch_x)
                 recon_loss = recon_loss_pre + recon_loss_all
                 loss = (recon_loss + bsq_loss) / 2
-                
-                loss_scaled = loss / accumulation_steps
+
+                loss_scaled = loss / len(chunks)
                 current_batch_total_loss += loss.item()
                 loss_scaled.backward()
             
@@ -240,7 +241,7 @@ def train_tokenizer(model, device, config, save_dir, logger):
         with torch.no_grad():
             for ori_batch_x, _ in val_loader:
                 ori_batch_x = ori_batch_x.to(device, non_blocking=True)
-                zs, _, _, _ = (model.module if use_ddp else model)(ori_batch_x)
+                zs, _, _, _ = model(ori_batch_x)
                 _, z = zs
                 val_loss_item = F.mse_loss(z, ori_batch_x)
                 
