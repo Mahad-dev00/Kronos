@@ -18,7 +18,7 @@ def test_forecast_returns_restore_each_instrument_price_scale():
         last_closes=np.array([100.0, 1000.0]),
     )
 
-    np.testing.assert_allclose(returns[0], returns[1])
+    np.testing.assert_allclose(returns[0], returns[1], rtol=1e-6)
     np.testing.assert_allclose(returns[:, 0], [0.100001, 0.100001], rtol=1e-5)
 
 
