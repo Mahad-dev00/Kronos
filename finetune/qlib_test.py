@@ -23,6 +23,7 @@ from qlib.utils.time import Freq
 sys.path.append("../")
 from config import Config
 from model.kronos import Kronos, KronosTokenizer, auto_regressive_inference
+from backtest_utils import forecast_close_returns, compound_returns
 
 
 # =================================================================================
@@ -161,10 +162,10 @@ class QlibBacktest:
         benchmark_returns = report["bench"].fillna(0.0)
         excess_returns = (report["return"] - report["bench"] - report["cost"]).fillna(0.0)
         report_df = pd.DataFrame({
-            "cum_bench": (1.0 + benchmark_returns).cumprod() - 1.0,
-            "cum_return_w_cost": (1.0 + net_returns).cumprod() - 1.0,
-            "cum_ex_return_w_cost": (1.0 + excess_returns).cumprod() - 1.0,
-        })
+            "cum_bench": compound_returns(benchmark_returns.to_numpy()),
+            "cum_return_w_cost": compound_returns(net_returns.to_numpy()),
+            "cum_ex_return_w_cost": compound_returns(excess_returns.to_numpy()),
+        }, index=report.index)
         return report_df
 
     def run_and_plot_results(self, signals: dict[str, pd.DataFrame]):
@@ -272,9 +273,7 @@ def generate_predictions(config: dict, test_data: dict) -> dict[str, pd.DataFram
             preds = preds[:, -config['pred_len']:, :]
 
             # Restore raw close prices before comparing forecasts across instruments.
-            predicted_closes = preds[:, :, 3] * (close_stds[:, None] + 1e-5) + close_means[:, None]
-            denominator = np.maximum(np.abs(last_closes), 1e-12)
-            forecast_returns = (predicted_closes - last_closes[:, None]) / denominator
+            forecast_returns = forecast_close_returns(preds, close_means, close_stds, last_closes)
             signals = {
                 'last': forecast_returns[:, -1],
                 'mean': np.mean(forecast_returns, axis=1),
