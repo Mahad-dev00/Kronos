@@ -83,10 +83,12 @@ class QlibTestDataset(Dataset):
 
         # Instance-level normalization, consistent with training
         x_mean, x_std = np.mean(x, axis=0), np.std(x, axis=0)
+        last_close = float(x[-1, 3])
         x = (x - x_mean) / (x_std + 1e-5)
         x = np.clip(x, -self.config.clip, self.config.clip)
 
-        return torch.from_numpy(x), torch.from_numpy(x_stamp), torch.from_numpy(y_stamp), symbol, timestamp
+        return (torch.from_numpy(x), torch.from_numpy(x_stamp), torch.from_numpy(y_stamp),
+                symbol, timestamp, float(x_mean[3]), float(x_std[3]), last_close)
 
 
 # =================================================================================
@@ -154,10 +156,14 @@ class QlibBacktest:
         print("\nExcess Return (w/o cost):", analysis["excess_return_without_cost"], sep='\n')
         print("\nExcess Return (w/ cost):", analysis["excess_return_with_cost"], sep='\n')
 
+        # Compound periodic returns; summing them misstates multi-period growth.
+        net_returns = (report["return"] - report["cost"]).fillna(0.0)
+        benchmark_returns = report["bench"].fillna(0.0)
+        excess_returns = (report["return"] - report["bench"] - report["cost"]).fillna(0.0)
         report_df = pd.DataFrame({
-            "cum_bench": report["bench"].cumsum(),
-            "cum_return_w_cost": (report["return"] - report["cost"]).cumsum(),
-            "cum_ex_return_w_cost": (report["return"] - report["bench"] - report["cost"]).cumsum(),
+            "cum_bench": (1.0 + benchmark_returns).cumprod() - 1.0,
+            "cum_return_w_cost": (1.0 + net_returns).cumprod() - 1.0,
+            "cum_ex_return_w_cost": (1.0 + excess_returns).cumprod() - 1.0,
         })
         return report_df
 
@@ -225,15 +231,9 @@ def collate_fn_for_inference(batch):
         A single tuple containing the batched data.
     """
     # Unzip the list of samples into separate lists for each data type
-    x, x_stamp, y_stamp, symbols, timestamps = zip(*batch)
-
-    # Stack the tensors to create a batch
-    x_batch = torch.stack(x, dim=0)
-    x_stamp_batch = torch.stack(x_stamp, dim=0)
-    y_stamp_batch = torch.stack(y_stamp, dim=0)
-
-    # Return the strings and timestamps as lists
-    return x_batch, x_stamp_batch, y_stamp_batch, list(symbols), list(timestamps)
+    x, x_stamp, y_stamp, symbols, timestamps, close_means, close_stds, last_closes = zip(*batch)
+    return (torch.stack(x, dim=0), torch.stack(x_stamp, dim=0), torch.stack(y_stamp, dim=0),
+            list(symbols), list(timestamps), np.asarray(close_means), np.asarray(close_stds), np.asarray(last_closes))
 
 
 def generate_predictions(config: dict, test_data: dict) -> dict[str, pd.DataFrame]:
@@ -263,22 +263,23 @@ def generate_predictions(config: dict, test_data: dict) -> dict[str, pd.DataFram
 
     results = defaultdict(list)
     with torch.no_grad():
-        for x, x_stamp, y_stamp, symbols, timestamps in tqdm(loader, desc="Inference"):
+        for x, x_stamp, y_stamp, symbols, timestamps, close_means, close_stds, last_closes in tqdm(loader, desc="Inference"):
             preds = auto_regressive_inference(
                 tokenizer, model, x.to(device), x_stamp.to(device), y_stamp.to(device),
                 max_context=config['max_context'], pred_len=config['pred_len'], clip=config['clip'],
                 T=config['T'], top_k=config['top_k'], top_p=config['top_p'], sample_count=config['sample_count']
             )
-            # You can try commenting on this line to keep the history data
             preds = preds[:, -config['pred_len']:, :]
 
-            # The 'close' price is at index 3 in `feature_list`
-            last_day_close = x[:, -1, 3].numpy()
+            # Restore raw close prices before comparing forecasts across instruments.
+            predicted_closes = preds[:, :, 3] * (close_stds[:, None] + 1e-5) + close_means[:, None]
+            denominator = np.maximum(np.abs(last_closes), 1e-12)
+            forecast_returns = (predicted_closes - last_closes[:, None]) / denominator
             signals = {
-                'last': preds[:, -1, 3] - last_day_close,
-                'mean': np.mean(preds[:, :, 3], axis=1) - last_day_close,
-                'max': np.max(preds[:, :, 3], axis=1) - last_day_close,
-                'min': np.min(preds[:, :, 3], axis=1) - last_day_close,
+                'last': forecast_returns[:, -1],
+                'mean': np.mean(forecast_returns, axis=1),
+                'max': np.max(forecast_returns, axis=1),
+                'min': np.min(forecast_returns, axis=1),
             }
 
             for i in range(len(symbols)):
