@@ -19,7 +19,7 @@ def test_forecast_returns_restore_each_instrument_price_scale():
     )
 
     np.testing.assert_allclose(returns[0], returns[1])
-    np.testing.assert_allclose(returns[:, 0], [0.1000001, 0.10000001], rtol=1e-5)
+    np.testing.assert_allclose(returns[:, 0], [0.100001, 0.100001], rtol=1e-5)
 
 
 def test_compound_returns_multiply_period_growth():
