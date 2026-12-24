@@ -65,8 +65,8 @@ def fetch_bybit_klines(interval: str, limit: int = 800, symbol: str = SYMBOL) ->
 
     interval_delta = pd.Timedelta(hours=1 if interval == "1h" else 4)
     # Bybit includes the currently-forming candle. Never use it in evaluation.
-    closed_before = pd.Timestamp.now(tz="UTC") - interval_delta
-    frame = frame.loc[frame.index <= closed_before]
+    now = pd.Timestamp.now(tz="UTC")
+    frame = frame.loc[(frame.index + interval_delta) <= now]
     if len(frame) < LOOKBACK + PRED_LEN + 10:
         raise RuntimeError(f"Only {len(frame)} closed candles available; need at least {LOOKBACK + PRED_LEN + 10}")
     if not np.isfinite(frame[FEATURES].to_numpy(dtype=np.float64)).all():
@@ -157,7 +157,7 @@ def evaluate_interval(predictor: KronosPredictor, frame: pd.DataFrame, interval:
         "origins_evaluated": int(result["origin_timestamp"].nunique()),
         "forecast_observations": int(len(result)),
         "kronos": metric_row(actual, result["kronos_close"].to_numpy(),
-                             result["persistence_close"].to_numpy(), origin.mean()),
+                             result["persistence_close"].to_numpy(), origin),
         "persistence_baseline": {
             "mae": float(np.mean(np.abs(result["persistence_close"].to_numpy() - actual))),
             "rmse": float(np.sqrt(np.mean(np.square(result["persistence_close"].to_numpy() - actual)))),
@@ -219,8 +219,8 @@ def main() -> None:
     torch.set_num_threads(max(1, min(4, os.cpu_count() or 1)))
 
     print("Loading public pretrained Kronos-small model and base tokenizer...")
-    tokenizer = KronosTokenizer.from_pretrained("NeoQuasar/Kronos-Tokenizer-base")
-    model = Kronos.from_pretrained("NeoQuasar/Kronos-small")
+    tokenizer = KronosTokenizer.from_pretrained("NeoQuasar/Kronos-Tokenizer-base").eval()
+    model = Kronos.from_pretrained("NeoQuasar/Kronos-small").eval()
     predictor = KronosPredictor(model, tokenizer, device="cpu", max_context=512)
 
     reports = []
