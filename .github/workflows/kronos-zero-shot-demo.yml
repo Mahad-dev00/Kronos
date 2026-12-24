@@ -1,0 +1,70 @@
+name: Kronos zero-shot market demo
+
+on:
+  workflow_dispatch:
+    inputs:
+      intervals:
+        description: Candle intervals to evaluate
+        required: true
+        type: choice
+        options:
+          - "1h 4h"
+          - "1h"
+          - "4h"
+        default: "1h 4h"
+      origins:
+        description: Number of historical forecast origins per interval
+        required: true
+        type: choice
+        options:
+          - "10"
+          - "20"
+          - "30"
+        default: "20"
+
+permissions:
+  contents: read
+
+jobs:
+  walk-forward-demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      DEMO_INTERVALS: ${{ inputs.intervals }}
+      DEMO_ORIGINS: ${{ inputs.origins }}
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      TOKENIZERS_PARALLELISM: "false"
+    steps:
+      - name: Check out audit branch
+        uses: actions/checkout@v4
+        with:
+          ref: audit/fixes-data-ddp
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install CPU PyTorch
+        run: python -m pip install --upgrade pip && python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+
+      - name: Install Kronos dependencies and test tools
+        run: python -m pip install -r requirements.txt pytest
+
+      - name: Run repository regression tests
+        run: python -m pytest -q
+
+      - name: Run zero-shot walk-forward demonstration
+        run: |
+          set -- $DEMO_INTERVALS
+          python examples/zero_shot_walkforward_demo.py --intervals "$@" --origins "$DEMO_ORIGINS" --output-dir demo-output
+
+      - name: Upload market data, forecasts, metrics, and charts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kronos-xautusdt-walkforward-${{ github.run_id }}
+          path: demo-output/
+          if-no-files-found: warn
+          retention-days: 30
