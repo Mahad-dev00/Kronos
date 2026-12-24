@@ -128,11 +128,11 @@ def train_model(model, device, config, save_dir, logger, rank, world_size):
 
             # --- Gradient Accumulation Loop ---
             current_batch_total_loss = 0.0
-            for j in range(config['accumulation_steps']):
-                start_idx = j * (ori_batch_x.shape[0] // config['accumulation_steps'])
-                end_idx = (j + 1) * (ori_batch_x.shape[0] // config['accumulation_steps'])
-                batch_x = ori_batch_x[start_idx:end_idx]
-
+            accumulation_steps = max(1, int(config['accumulation_steps']))
+            chunks = torch.tensor_split(
+                ori_batch_x, min(accumulation_steps, ori_batch_x.shape[0]), dim=0
+            )
+            for batch_x in chunks:
                 # Forward pass
                 zs, bsq_loss, _, _ = model(batch_x)
                 z_pre, z = zs
@@ -143,7 +143,7 @@ def train_model(model, device, config, save_dir, logger, rank, world_size):
                 recon_loss = recon_loss_pre + recon_loss_all
                 loss = (recon_loss + bsq_loss) / 2  # Assuming w_1=w_2=1
 
-                loss_scaled = loss / config['accumulation_steps']
+                loss_scaled = loss / len(chunks)
                 current_batch_total_loss += loss.item()
                 loss_scaled.backward()
 
@@ -155,13 +155,13 @@ def train_model(model, device, config, save_dir, logger, rank, world_size):
 
             # --- Logging (Master Process Only) ---
             if rank == 0 and (batch_idx_global_train + 1) % config['log_interval'] == 0:
-                avg_loss = current_batch_total_loss / config['accumulation_steps']
+                avg_loss = current_batch_total_loss / len(chunks)
                 print(
                     f"[Rank {rank}, Epoch {epoch_idx + 1}/{config['epochs']}, Step {i + 1}/{len(train_loader)}] "
                     f"LR {optimizer.param_groups[0]['lr']:.6f}, Loss: {avg_loss:.4f}"
                 )
             if rank == 0 and logger:
-                avg_loss = current_batch_total_loss / config['accumulation_steps']
+                avg_loss = current_batch_total_loss / len(chunks)
                 logger.log_metric('train_tokenizer_loss_batch', avg_loss, step=batch_idx_global_train)
                 logger.log_metric(f'train_vqvae_vq_loss_each_batch', bsq_loss.item(), step=batch_idx_global_train)
                 logger.log_metric(f'train_recon_loss_pre_each_batch', recon_loss_pre.item(), step=batch_idx_global_train)
