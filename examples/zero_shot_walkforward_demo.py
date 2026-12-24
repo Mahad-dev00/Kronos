@@ -270,6 +270,14 @@ def evaluate_interval(predictor: KronosPredictor, frame: pd.DataFrame, interval:
 
     actual = result["actual_close"].to_numpy()
     origin = result["origin_close"].to_numpy()
+    last_history = frame.tail(LOOKBACK)
+    delta = pd.Timedelta(hours=1 if interval == "1h" else 4)
+    data_age_hours = max(
+        0.0,
+        (pd.Timestamp.now(tz="UTC") - (last_history.index[-1] + delta)).total_seconds() / 3600.0,
+    )
+    stale_after_hours = max(2.0, 2.0 * delta.total_seconds() / 3600.0)
+    forecast_status = "HISTORICAL_ARCHIVE_ONLY" if data_age_hours > stale_after_hours else "RECENT_DATA"
     report = {
         "interval": interval,
         "symbol": SYMBOL,
@@ -292,16 +300,8 @@ def evaluate_interval(predictor: KronosPredictor, frame: pd.DataFrame, interval:
     }
 
     # Plot the latest observed context and a genuinely future, not-yet-observed forecast.
-    last_history = frame.tail(LOOKBACK)
-    delta = pd.Timedelta(hours=1 if interval == "1h" else 4)
     future_times = pd.date_range(last_history.index[-1] + delta, periods=pred_len, freq=delta)
     latest_forecast = forecast_one(predictor, last_history, future_times, pred_len)
-    data_age_hours = max(
-        0.0,
-        (pd.Timestamp.now(tz="UTC") - (last_history.index[-1] + delta)).total_seconds() / 3600.0,
-    )
-    stale_after_hours = max(2.0, 2.0 * delta.total_seconds() / 3600.0)
-    forecast_status = "HISTORICAL_ARCHIVE_ONLY" if data_age_hours > stale_after_hours else "RECENT_DATA"
     latest = pd.DataFrame({
         "timestamp": future_times,
         "forecast_origin": last_history.index[-1].isoformat(),
