@@ -122,7 +122,10 @@ class CustomKlineDataset(Dataset):
         x = window_data[self.feature_list].values.astype(np.float32)
         x_stamp = window_data[self.time_feature_list].values.astype(np.float32)
         
-        x_mean, x_std = np.mean(x, axis=0), np.std(x, axis=0)
+        # Fit normalization only on the historical context. Including the
+        # prediction horizon leaks information from future target values.
+        past_x = x[:self.lookback_window]
+        x_mean, x_std = np.mean(past_x, axis=0), np.std(past_x, axis=0)
         x = (x - x_mean) / (x_std + 1e-5)
         x = np.clip(x, -self.clip, self.clip)
         
@@ -288,7 +291,8 @@ def train_model(model, tokenizer, device, config, save_dir, logger):
             token_in = [token_seq_0[:, :-1], token_seq_1[:, :-1]]
             token_out = [token_seq_0[:, 1:], token_seq_1[:, 1:]]
             
-            logits = (model.module if use_ddp else model)(token_in[0], token_in[1], batch_x_stamp[:, :-1, :])
+            # Always call the DDP wrapper so its reducer synchronizes gradients.
+            logits = model(token_in[0], token_in[1], batch_x_stamp[:, :-1, :])
             loss, s1_loss, s2_loss = (model.module if use_ddp else model).head.compute_loss(logits[0], logits[1], token_out[0], token_out[1])
             
             optimizer.zero_grad()
@@ -323,7 +327,7 @@ def train_model(model, tokenizer, device, config, save_dir, logger):
                 token_in = [token_seq_0[:, :-1], token_seq_1[:, :-1]]
                 token_out = [token_seq_0[:, 1:], token_seq_1[:, 1:]]
                 
-                logits = (model.module if use_ddp else model)(token_in[0], token_in[1], batch_x_stamp[:, :-1, :])
+                logits = model(token_in[0], token_in[1], batch_x_stamp[:, :-1, :])
                 loss, _, _ = (model.module if use_ddp else model).head.compute_loss(logits[0], logits[1], token_out[0], token_out[1])
                 
                 val_loss += loss.item()
